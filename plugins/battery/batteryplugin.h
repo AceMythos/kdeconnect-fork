@@ -18,6 +18,12 @@ class BatteryPlugin : public KdeConnectPlugin
     Q_CLASSINFO("D-Bus Interface", "org.kde.kdeconnect.device.battery")
     Q_PROPERTY(int charge READ charge NOTIFY refreshed)
     Q_PROPERTY(bool isCharging READ isCharging NOTIFY refreshed)
+    Q_PROPERTY(double temperature READ temperature NOTIFY refreshed)
+    Q_PROPERTY(int plugged READ plugged NOTIFY refreshed)
+    Q_PROPERTY(int status READ status NOTIFY refreshed)
+    Q_PROPERTY(int health READ health NOTIFY refreshed)
+    Q_PROPERTY(QString technology READ technology NOTIFY refreshed)
+    Q_PROPERTY(int cycleCount READ cycleCount NOTIFY refreshed)
 
 public:
     explicit BatteryPlugin(QObject *parent, const QVariantList &args);
@@ -28,6 +34,12 @@ public:
 
     int charge() const;
     bool isCharging() const;
+    double temperature() const;
+    int plugged() const;
+    int status() const;
+    int health() const;
+    QString technology() const;
+    int cycleCount() const;
 
 Q_SIGNALS:
     Q_SCRIPTABLE void refreshed(bool isCharging, int charge);
@@ -42,6 +54,12 @@ private:
 
     int m_charge = -1;
     bool m_isCharging = false;
+    double m_temperature = -1.0;
+    int m_plugged = 0;
+    int m_status = 0;
+    int m_health = 0;
+    QString m_technology;
+    int m_cycleCount = -1;
 };
 
 #endif

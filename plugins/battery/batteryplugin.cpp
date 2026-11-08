@@ -34,6 +34,36 @@ bool BatteryPlugin::isCharging() const
     return m_isCharging;
 }
 
+double BatteryPlugin::temperature() const
+{
+    return m_temperature;
+}
+
+int BatteryPlugin::plugged() const
+{
+    return m_plugged;
+}
+
+int BatteryPlugin::status() const
+{
+    return m_status;
+}
+
+int BatteryPlugin::health() const
+{
+    return m_health;
+}
+
+QString BatteryPlugin::technology() const
+{
+    return m_technology;
+}
+
+int BatteryPlugin::cycleCount() const
+{
+    return m_cycleCount;
+}
+
 void BatteryPlugin::connected()
 {
     // We've just connected. Request battery information from the remote device...
@@ -119,6 +149,13 @@ bool BatteryPlugin::receivePacket(const NetworkPacket &np)
 {
     m_isCharging = np.get<bool>(QStringLiteral("isCharging"), false);
     m_charge = np.get<int>(QStringLiteral("currentCharge"), -1);
+    const int rawTemperature = np.get<int>(QStringLiteral("temperature"), -1);
+    m_temperature = rawTemperature >= 0 ? rawTemperature / 10.0 : -1.0;
+    m_plugged = np.get<int>(QStringLiteral("plugged"), 0);
+    m_status = np.get<int>(QStringLiteral("status"), 0);
+    m_health = np.get<int>(QStringLiteral("health"), 0);
+    m_technology = np.get<QString>(QStringLiteral("technology"), QString());
+    m_cycleCount = np.get<int>(QStringLiteral("cycleCount"), -1);
     const int thresholdEvent = np.get<int>(QStringLiteral("thresholdEvent"), (int)ThresholdNone);
 
     Q_EMIT refreshed(m_isCharging, m_charge);

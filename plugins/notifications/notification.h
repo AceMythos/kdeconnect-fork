@@ -12,6 +12,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 
 #include <core/device.h>
 #include <core/networkpacket.h>
@@ -30,6 +31,8 @@ class Notification : public QObject
     Q_PROPERTY(bool hasIcon READ hasIcon NOTIFY ready)
     Q_PROPERTY(bool silent READ silent NOTIFY ready)
     Q_PROPERTY(QString replyId READ replyId NOTIFY ready)
+    Q_PROPERTY(QStringList actions READ actions NOTIFY ready)
+    Q_PROPERTY(bool ongoing READ ongoing NOTIFY ready)
 
 public:
     Notification(const NetworkPacket &np, const Device *device, QObject *parent);
@@ -76,6 +79,14 @@ public:
     {
         return m_silent;
     }
+    QStringList actions() const
+    {
+        return m_actions;
+    }
+    bool ongoing() const
+    {
+        return m_ongoing;
+    }
     void update(const NetworkPacket &np);
     bool isReady() const
     {
@@ -108,6 +119,7 @@ private:
     QPointer<KNotification> m_notification;
     QDir m_imagesDir;
     bool m_silent;
+    bool m_ongoing = false;
     QString m_payloadHash;
     bool m_ready;
     QStringList m_actions;

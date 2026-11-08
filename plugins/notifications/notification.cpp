@@ -76,9 +76,9 @@ void Notification::show()
 {
     m_ready = true;
     Q_EMIT ready();
-    if (!m_silent) {
-        m_notification->sendEvent();
-    }
+    // Desktop presentation is owned by COSMIC Connect. The KNotification object
+    // is kept alive because it backs the D-Bus notification properties, but we
+    // never hand it to the desktop notification server ourselves.
 }
 
 void Notification::update(const NetworkPacket &np)
@@ -202,6 +202,7 @@ void Notification::parseNetworkPacket(const NetworkPacket &np)
     m_dismissable = np.get<bool>(QStringLiteral("isClearable"));
     m_hasIcon = np.hasPayload();
     m_silent = np.get<bool>(QStringLiteral("silent"));
+    m_ongoing = np.get<bool>(QStringLiteral("ongoing"), false);
     m_payloadHash = np.get<QString>(QStringLiteral("payloadHash"));
     m_requestReplyId = np.get<QString>(QStringLiteral("requestReplyId"), QString());
 

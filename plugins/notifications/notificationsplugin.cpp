@@ -60,6 +60,7 @@ bool NotificationsPlugin::receivePacket(const NetworkPacket &np)
         QString pubId = m_internalIdToPublicId.value(id);
         noti = m_notifications.value(pubId);
         noti->update(np);
+        Q_EMIT notificationUpdated(pubId);
     }
 
     return true;

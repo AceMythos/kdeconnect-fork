@@ -5,6 +5,10 @@
  */
 
 #include "shareplugin.h"
+#include "pcfiles.h"
+#include "core/kdeconnectconfig.h"
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <QDBusConnection>
 #include <QDateTime>
@@ -34,6 +38,71 @@ SharePlugin::SharePlugin(QObject *parent, const QVariantList &args)
     : KdeConnectPlugin(parent, args)
     , m_compositeJob()
 {
+}
+
+static const auto foldersKey = QStringLiteral("cosmicPcFoldersV1");
+
+QVariantMap SharePlugin::pcFolders() const
+{
+    if (!device()->isPaired() || !device()->isReachable()) return {};
+    const auto stored = KdeConnectConfig::instance().getDeviceProperty(device()->id(), foldersKey);
+    return QJsonDocument::fromJson(stored.toUtf8()).toVariant().toMap();
+}
+
+QString SharePlugin::setPcFolder(const QString &path)
+{
+    if (!device()->isPaired() || !device()->isReachable()) return QStringLiteral("Error: Device disconnected");
+    auto roots = pcFolders();
+    const auto message = PcFiles::grant(roots, path);
+    // Trusted device properties survive a reconnect and are removed on unpair.
+    KdeConnectConfig::instance().setDeviceProperty(device()->id(), foldersKey,
+        QString::fromUtf8(QJsonDocument::fromVariant(roots).toJson(QJsonDocument::Compact)));
+    if (pcFolders() != roots) return QStringLiteral("Error: Could not save access settings");
+    return message;
+}
+
+void SharePlugin::pcReply(const QString &id, QVariantMap result)
+{
+    if (id.isEmpty() || !device()->isPaired() || !device()->isReachable()) return;
+    result.insert(QStringLiteral("id"), id);
+    NetworkPacket reply(PACKET_TYPE_SHARE_REQUEST);
+    reply.set(QStringLiteral("pcReply"), result);
+    sendPacket(reply);
+}
+
+void SharePlugin::pcRequest(const QVariantMap &request)
+{
+    const auto id = request.value(QStringLiteral("id")).toString();
+    if (id.isEmpty() || id.size() > 64 || !device()->isPaired() || !device()->isReachable()) return;
+    if (m_pendingRequests >= 4) {
+        pcReply(id, PcFiles::failure(QStringLiteral("PC busy. Try again.")));
+        return;
+    }
+    const auto roots = pcFolders();
+    const auto op = request.value(QStringLiteral("op")).toString();
+    if (op == QStringLiteral("list") || op == QStringLiteral("copy")) {
+        ++m_pendingRequests;
+        auto watcher = new QFutureWatcher<QVariantMap>(this);
+        connect(watcher, &QFutureWatcher<QVariantMap>::finished, this, [this, watcher, roots, id]() {
+            --m_pendingRequests;
+            pcReply(id, roots == pcFolders() ? watcher->result() : PcFiles::failure(QStringLiteral("Folder access changed")));
+            watcher->deleteLater();
+        });
+        watcher->setFuture(QtConcurrent::run([roots, request]() {
+            QSharedPointer<QFile> unused;
+            return PcFiles::request(roots, request, unused);
+        }));
+        return;
+    }
+    QSharedPointer<QFile> file;
+    auto result = PcFiles::request(roots, request, file);
+    if (file) {
+        NetworkPacket packet(PACKET_TYPE_SHARE_REQUEST);
+        packet.set(QStringLiteral("filename"), request.value(QStringLiteral("name")).toString());
+        packet.setPayload(file, file->size());
+        if (!sendPacket(packet)) result = PcFiles::failure(QStringLiteral("Could not queue download"));
+    }
+    pcReply(id, result);
 }
 
 QUrl SharePlugin::destinationDir() const
@@ -88,6 +157,10 @@ void SharePlugin::setDateCreated(const QUrl &destination, const qint64 timestamp
 
 bool SharePlugin::receivePacket(const NetworkPacket &np)
 {
+    if (np.has(QStringLiteral("pcRequest"))) {
+        pcRequest(np.body().value(QStringLiteral("pcRequest")).toMap());
+        return true;
+    }
     /*
         //TODO: Write a test like this
         if (np.type() == PACKET_TYPE_PING) {
@@ -113,7 +186,22 @@ bool SharePlugin::receivePacket(const NetworkPacket &np)
     if (np.hasPayload() || np.has(QStringLiteral("filename"))) {
         //         qCDebug(KDECONNECT_PLUGIN_SHARE) << "receiving file" << filename << "in" << dir << "into" << destination;
         const QString filename = cleanFilename(np.get<QString>(QStringLiteral("filename"), QString::number(QDateTime::currentMSecsSinceEpoch())));
-        QUrl destination = getFileDestination(filename);
+        if (filename.isEmpty() || filename == QStringLiteral(".") || filename == QStringLiteral("..") || filename.contains(QChar::Null)) return false;
+        QUrl destination;
+        QSharedPointer<PcFiles::Incoming> incoming;
+        const auto token = np.get<QString>(QStringLiteral("pcDestination"));
+        const auto receipt = np.get<QString>(QStringLiteral("pcReceipt"));
+        if (np.has(QStringLiteral("pcDestination"))) {
+            incoming = QSharedPointer<PcFiles::Incoming>::create();
+            const auto temp = incoming->prepare(pcFolders(), token, filename);
+            if (temp.isEmpty()) {
+                pcReply(receipt, PcFiles::failure(QStringLiteral("Cannot save to selected folder. Check PC access.")));
+                return false;
+            }
+            destination = QUrl::fromLocalFile(temp);
+        } else {
+            destination = getFileDestination(filename);
+        }
 
         if (np.hasPayload()) {
             qint64 dateCreated = np.get<qint64>(QStringLiteral("creationTime"), QDateTime::currentMSecsSinceEpoch());
@@ -122,7 +210,7 @@ bool SharePlugin::receivePacket(const NetworkPacket &np)
 
             if (!m_compositeJob) {
                 m_compositeJob = new CompositeFileTransferJob(device()->id());
-                m_compositeJob->setProperty("destUrl", destinationDir().toString());
+                m_compositeJob->setProperty("destUrl", incoming ? QUrl::fromLocalFile(incoming->dir.path).toString() : destination.adjusted(QUrl::RemoveFilename).toString());
                 m_compositeJob->setProperty("immediateProgressReporting", true);
                 // registerJob intentionally skipped — cosmic-connect shows its own progress
             }
@@ -146,7 +234,27 @@ bool SharePlugin::receivePacket(const NetworkPacket &np)
                 Q_EMIT transferProgress(transferId, amount, total > 0 ? total : 0, static_cast<int>(j->percent()));
             });
 
-            connect(job, &KJob::result, this, [this, dateCreated, dateModified, open, transferId](KJob *job) -> void {
+            connect(job, &KJob::result, this, [this, dateCreated, dateModified, open, transferId, incoming, token, receipt](KJob *job) -> void {
+                if (incoming) {
+                    PcFiles::Directory check;
+                    QString path;
+                    if (!job->error() && check.resolve(pcFolders(), token)
+                        && PcFiles::identity(check.fd) == PcFiles::identity(incoming->dir.fd)) {
+                        setDateModified(qobject_cast<FileTransferJob *>(job)->destination(), dateModified);
+                        path = incoming->commit(true);
+                    }
+                    if (path.isEmpty()) {
+                        const auto error = job->error() ? job->errorString() : QStringLiteral("Destination unavailable");
+                        Q_EMIT transferFailed(transferId, 1, error);
+                        pcReply(receipt, PcFiles::failure(error));
+                    } else {
+                        const auto url = QUrl::fromLocalFile(path).toString();
+                        Q_EMIT shareReceived(url);
+                        Q_EMIT transferFinished(transferId, url);
+                        pcReply(receipt, {});
+                    }
+                    return;
+                }
                 finished(job, dateCreated, dateModified, open);
                 if (!job->error()) {
                     FileTransferJob *ftjob = qobject_cast<FileTransferJob *>(job);
@@ -162,8 +270,13 @@ bool SharePlugin::receivePacket(const NetworkPacket &np)
             }
         } else {
             QFile file(destination.toLocalFile());
-            file.open(QIODevice::WriteOnly);
+            const bool created = file.open(QIODevice::WriteOnly | QIODevice::NewOnly);
             file.close();
+            if (incoming) {
+                const auto path = created ? incoming->commit(true) : QString();
+                if (!path.isEmpty()) Q_EMIT shareReceived(QUrl::fromLocalFile(path).toString());
+                pcReply(receipt, path.isEmpty() ? PcFiles::failure(QStringLiteral("Could not save empty file")) : QVariantMap());
+            }
         }
     } else if (np.has(QStringLiteral("text"))) {
         QString text = np.get<QString>(QStringLiteral("text"));

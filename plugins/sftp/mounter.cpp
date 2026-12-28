@@ -8,6 +8,7 @@
 
 #include <QDebug>
 #include <QDir>
+#include <QFile>
 #include <unistd.h>
 
 #include <KLocalizedString>
@@ -33,6 +34,19 @@ Mounter::Mounter(SftpPlugin *sftp)
 
     m_connectTimer.setInterval(10000);
     m_connectTimer.setSingleShot(true);
+    connect(&m_readyTimer, &QTimer::timeout, this, [this]() {
+        QFile mounts(QStringLiteral("/proc/self/mountinfo"));
+        if (!mounts.open(QIODevice::ReadOnly)) return;
+        const auto target = QFile::encodeName(m_mountPoint);
+        for (const auto &line : mounts.readAll().split('\n')) {
+            if (line.contains(" - fuse.sshfs ") && line.split(' ').value(4) == target) {
+                m_readyTimer.stop();
+                m_started = true;
+                Q_EMIT mounted();
+                return;
+            }
+        }
+    });
 
     QTimer::singleShot(0, this, &Mounter::start);
     qCDebug(KDECONNECT_PLUGIN_SFTP) << "Created mounter";
@@ -55,6 +69,8 @@ bool Mounter::wait()
     MountLoop loop;
     connect(this, &Mounter::mounted, &loop, &MountLoop::succeeded);
     connect(this, &Mounter::failed, &loop, &MountLoop::failed);
+    connect(this, &Mounter::unmounted, &loop, &MountLoop::failed);
+    connect(this, &QObject::destroyed, &loop, &MountLoop::failed);
     return loop.exec();
 }
 
@@ -129,8 +145,9 @@ void Mounter::onPackageReceived(const NetworkPacket &np)
                       << QStringLiteral("-o") << QStringLiteral("HostKeyAlgorithms=+ssh-dss\\,ssh-rsa") // https://bugs.kde.org/show_bug.cgi?id=351725
                       << QStringLiteral("-o") << QStringLiteral("PubkeyAcceptedKeyTypes=+ssh-rsa") // https://bugs.kde.org/show_bug.cgi?id=443155
                       << QStringLiteral("-o") << QStringLiteral("uid=") + QString::number(getuid()) << QStringLiteral("-o")
-                      << QStringLiteral("gid=") + QString::number(getgid()) << QStringLiteral("-o") << QStringLiteral("reconnect") << QStringLiteral("-o")
-                      << QStringLiteral("ServerAliveInterval=30") << QStringLiteral("-o") << QStringLiteral("password_stdin");
+                      << QStringLiteral("gid=") + QString::number(getgid()) << QStringLiteral("-o")
+                      << QStringLiteral("ServerAliveInterval=5") << QStringLiteral("-o") << QStringLiteral("ServerAliveCountMax=2")
+                      << QStringLiteral("-o") << QStringLiteral("password_stdin");
 
     m_proc->setProgram(program, arguments);
 
@@ -145,8 +162,7 @@ void Mounter::onPackageReceived(const NetworkPacket &np)
 void Mounter::onStarted()
 {
     qCDebug(KDECONNECT_PLUGIN_SFTP) << "Process started";
-    m_started = true;
-    Q_EMIT mounted();
+    m_readyTimer.start(75);
 
     // m_proc->setStandardOutputFile("/tmp/kdeconnect-sftp.out");
     // m_proc->setStandardErrorFile("/tmp/kdeconnect-sftp.err");
@@ -206,6 +222,7 @@ void Mounter::start()
 
 void Mounter::unmount(bool finished)
 {
+    m_readyTimer.stop();
     qCDebug(KDECONNECT_PLUGIN_SFTP) << "Unmount" << m_proc;
     if (m_proc) {
         if (!finished) {
@@ -227,7 +244,7 @@ void Mounter::unmount(bool finished)
 
             // Free mount point (won't always succeed if the path is in use)
 #if defined(HAVE_FUSERMOUNT)
-        KProcess::execute(QStringList() << QStringLiteral("fusermount") << QStringLiteral("-u") << m_mountPoint, 10000);
+        KProcess::execute(QStringList() << QStringLiteral("fusermount") << QStringLiteral("-uz") << m_mountPoint, 10000);
 #else
         KProcess::execute(QStringList() << QStringLiteral("umount") << m_mountPoint, 10000);
 #endif

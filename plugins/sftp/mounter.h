@@ -47,6 +47,7 @@ private:
     SftpPlugin *m_sftp;
     KProcess *m_proc;
     QTimer m_connectTimer;
+    QTimer m_readyTimer;
     QString m_mountPoint;
     bool m_started;
 };

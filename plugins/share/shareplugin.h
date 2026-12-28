@@ -31,6 +31,7 @@ public:
         shareUrl(QUrl(url), false);
     }
     Q_SCRIPTABLE void shareUrls(const QStringList &urls);
+    Q_SCRIPTABLE QString setPcFolder(const QString &path);
     Q_SCRIPTABLE void shareText(const QString &text);
     Q_SCRIPTABLE void openFile(const QString &file)
     {
@@ -54,6 +55,10 @@ Q_SIGNALS:
     Q_SCRIPTABLE void transferFailed(const QString &transferId, int errorCode, const QString &errorString);
 
 private:
+    QVariantMap pcFolders() const;
+    void pcRequest(const QVariantMap &request);
+    void pcReply(const QString &id, QVariantMap result);
+    int m_pendingRequests = 0;
     void finished(KJob *job, const qint64 dateCreated, const qint64 dateModified, const bool open);
     void shareUrl(const QUrl &url, bool open);
     QUrl destinationDir() const;

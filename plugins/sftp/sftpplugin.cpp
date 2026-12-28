@@ -80,6 +80,7 @@ void SftpPlugin::mount()
         return;
     }
 
+    mountError.clear();
     d->m_mounter = new Mounter(this);
     connect(d->m_mounter, &Mounter::mounted, this, &SftpPlugin::onMounted);
     connect(d->m_mounter, &Mounter::unmounted, this, &SftpPlugin::onUnmounted);
@@ -89,6 +90,7 @@ void SftpPlugin::mount()
 void SftpPlugin::unmount()
 {
     if (d->m_mounter) {
+        d->m_mounter->disconnect(this);
         d->m_mounter->deleteLater();
         d->m_mounter = nullptr;
     }

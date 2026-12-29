@@ -366,13 +366,30 @@ void SharePlugin::openDestinationFolder()
     QDesktopServices::openUrl(destinationDir());
 }
 
-void SharePlugin::shareUrl(const QUrl &url, bool open)
+void SharePlugin::shareTracked(const QString &url, const QString &id)
+{
+    const QUrl source(url);
+    if (!source.isLocalFile() || !QFileInfo(source.toLocalFile()).isFile() || id.isEmpty() || id.size() > 100) {
+        Q_EMIT uploadStatus(id, 0, 0, QStringLiteral("failed"));
+        return;
+    }
+    shareUrl(source, false, id);
+}
+
+void SharePlugin::shareUrl(const QUrl &url, bool open, const QString &id)
 {
     NetworkPacket packet(PACKET_TYPE_SHARE_REQUEST);
     if (url.isLocalFile()) {
         QSharedPointer<QFile> ioFile(new QFile(url.toLocalFile()));
+        // Local metadata only: the request ID is never serialized onto the wire.
+        if (!id.isEmpty()) {
+            ioFile->setProperty("uploadId", id);
+        }
 
         if (!ioFile->exists()) {
+            if (!id.isEmpty()) {
+                Q_EMIT uploadStatus(id, 0, 0, QStringLiteral("failed"));
+            }
             Daemon::instance()->reportError(i18n("Could not share file"), i18n("%1 does not exist", url.toLocalFile()));
             return;
         } else {
@@ -386,7 +403,9 @@ void SharePlugin::shareUrl(const QUrl &url, bool open)
     } else {
         packet.set<QString>(QStringLiteral("url"), url.toString());
     }
-    sendPacket(packet);
+    if (!sendPacket(packet) && !id.isEmpty()) {
+        Q_EMIT uploadStatus(id, 0, 0, QStringLiteral("failed"));
+    }
 }
 
 void SharePlugin::shareUrls(const QStringList &urls)

@@ -31,6 +31,7 @@ public:
         shareUrl(QUrl(url), false);
     }
     Q_SCRIPTABLE void shareUrls(const QStringList &urls);
+    Q_SCRIPTABLE void shareTracked(const QString &url, const QString &id);
     Q_SCRIPTABLE QString setPcFolder(const QString &path);
     Q_SCRIPTABLE void shareText(const QString &text);
     Q_SCRIPTABLE void openFile(const QString &file)
@@ -48,6 +49,7 @@ private Q_SLOTS:
     void openDestinationFolder();
 
 Q_SIGNALS:
+    Q_SCRIPTABLE void uploadStatus(const QString &id, quint64 sent, quint64 total, const QString &state);
     Q_SCRIPTABLE void shareReceived(const QString &url);
     Q_SCRIPTABLE void transferStarted(const QString &transferId, const QString &fileName, quint64 totalBytes);
     Q_SCRIPTABLE void transferProgress(const QString &transferId, quint64 bytesTransferred, quint64 totalBytes, int percent);
@@ -60,7 +62,7 @@ private:
     void pcReply(const QString &id, QVariantMap result);
     int m_pendingRequests = 0;
     void finished(KJob *job, const qint64 dateCreated, const qint64 dateModified, const bool open);
-    void shareUrl(const QUrl &url, bool open);
+    void shareUrl(const QUrl &url, bool open, const QString &id = {});
     QUrl destinationDir() const;
     QUrl getFileDestination(const QString filename) const;
     void setDateModified(const QUrl &destination, const qint64 timestamp);

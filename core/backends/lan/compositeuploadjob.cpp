@@ -12,6 +12,21 @@
 #include <KLocalizedString>
 #include <core_debug.h>
 #include <daemon.h>
+#include <QDBusConnection>
+#include <QDBusMessage>
+
+static void reportUpload(const QString &device, UploadJob *job, quint64 sent, const QString &state)
+{
+    const auto packet = job->getNetworkPacket();
+    const auto id = packet.payload()->property("uploadId").toString();
+    if (id.isEmpty()) {
+        return;
+    }
+    auto signal = QDBusMessage::createSignal(QStringLiteral("/modules/kdeconnect/devices/") + device + QStringLiteral("/share"),
+                                             QStringLiteral("org.kde.kdeconnect.device.share"), QStringLiteral("uploadStatus"));
+    signal << id << sent << quint64(packet.payloadSize()) << state;
+    QDBusConnection::sessionBus().send(signal);
+}
 
 #ifdef HAVE_KIO
 #include <kio/global.h>
@@ -34,6 +49,14 @@ CompositeUploadJob::CompositeUploadJob(const QString &deviceId, bool displayNoti
     , m_updatePacketPending(false)
 {
     setCapabilities(Killable);
+    connect(this, &KJob::finished, this, [this]() {
+        m_running = false;
+        if (error()) {
+            for (auto *job : subjobs()) {
+                reportUpload(m_deviceId, static_cast<UploadJob *>(job), 0, QStringLiteral("failed"));
+            }
+        }
+    });
 
     if (displayNotification) {
         Daemon::instance()->jobTracker()->registerJob(this);
@@ -93,6 +116,7 @@ void CompositeUploadJob::startNextSubJob()
 {
     m_currentJob = qobject_cast<UploadJob *>(subjobs().at(0));
     m_currentJobSendPayloadSize = 0;
+    reportUpload(m_deviceId, m_currentJob, 0, QStringLiteral("sending"));
     emitDescription(m_currentJob->getNetworkPacket().get<QString>(QStringLiteral("filename")));
 
 #ifdef SAILFISHOS
@@ -117,6 +141,8 @@ void CompositeUploadJob::startNextSubJob()
     Device *device = Daemon::instance()->getDevice(m_deviceId);
     if (device == nullptr) {
         qCWarning(KDECONNECT_CORE) << "Device disconnected" << this->m_deviceId;
+        setError(SendingNetworkPacketFailed);
+        emitResult();
         return;
     }
 
@@ -250,7 +276,10 @@ bool CompositeUploadJob::doKill()
     if (m_running) {
         m_running = false;
 
-        return m_currentJob->stop();
+        if (m_currentJob) {
+            m_currentJob->stop();
+        }
+        return true;
     }
 
     return true;
@@ -266,6 +295,7 @@ void CompositeUploadJob::slotProcessedAmount(KJob *job, KJob::Unit unit, qulongl
     if (uploaded == m_totalPayloadSize || m_prevElapsedTime == 0 || m_timer.elapsed() - m_prevElapsedTime >= 100) {
         m_prevElapsedTime = m_timer.elapsed();
         setProcessedAmount(unit, uploaded);
+        reportUpload(m_deviceId, m_currentJob, amount, QStringLiteral("sending"));
 
         const auto elapsed = m_timer.elapsed();
         if (elapsed > 0) {
@@ -276,6 +306,15 @@ void CompositeUploadJob::slotProcessedAmount(KJob *job, KJob::Unit unit, qulongl
 
 void CompositeUploadJob::slotResult(KJob *job)
 {
+    auto *upload = static_cast<UploadJob *>(job);
+    const auto expected = upload->getNetworkPacket().payloadSize();
+    if (expected >= 0 && quint64(expected) != m_currentJobSendPayloadSize && !job->error() && m_running) {
+        setError(SocketError);
+        emitResult();
+        return;
+    }
+    reportUpload(m_deviceId, upload, m_currentJobSendPayloadSize,
+                 job->error() || !m_running ? QStringLiteral("failed") : QStringLiteral("sent"));
     // Copies job error and errorText and emits result if job is in error otherwise removes job from subjob list
     KCompositeJob::slotResult(job);
 

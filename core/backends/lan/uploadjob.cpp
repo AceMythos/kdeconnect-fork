@@ -31,7 +31,9 @@ void UploadJob::start()
 {
     if (!m_input->open(QIODevice::ReadOnly)) {
         qCWarning(KDECONNECT_CORE) << "error when opening the input to upload";
-        return; // TODO: Handle error, clean up...
+        setError(UserDefinedError);
+        emitResult();
+        return;
     }
 
     if (!m_socket) {
@@ -55,7 +57,12 @@ void UploadJob::uploadNextPacket()
 
     if (bytesAvailable > 0) {
         qint64 bytesToSend = qMin(m_input->bytesAvailable(), (qint64)4096);
-        bytesUploading = m_socket->write(m_input->read(bytesToSend));
+        const auto data = m_input->read(bytesToSend);
+        bytesUploading = data.isEmpty() ? -1 : m_socket->write(data);
+        if (bytesUploading != data.size()) {
+            setError(UserDefinedError);
+            bytesUploading = -1;
+        }
     }
 
     if (bytesAvailable <= 0 || bytesUploading < 0) {

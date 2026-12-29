@@ -55,27 +55,40 @@ private Q_SLOTS:
         QCOMPARE(d->isReachable(), true);
         QCOMPARE(d->isPaired(), true);
 
-        QByteArray content("12312312312313213123213123");
+        const QByteArray block = QByteArray("0123456789abcdef").repeated(65536);
 
         QTemporaryFile temp;
-        temp.open();
-        temp.write(content);
+        QVERIFY(temp.open());
+        for (int i = 0; i < 64; ++i) {
+            QCOMPARE(temp.write(block), qint64(block.size()));
+        }
         temp.close();
 
         KdeConnectPlugin *plugin = d->plugin(QStringLiteral("kdeconnect_share"));
         QVERIFY(plugin);
-        plugin->metaObject()->invokeMethod(plugin, "shareUrl", Q_ARG(QString, QUrl::fromLocalFile(temp.fileName()).toString()));
-
+        QSignalSpy status(plugin, SIGNAL(uploadStatus(QString,quint64,quint64,QString)));
+        QVERIFY(status.isValid());
+        QVERIFY(plugin->metaObject()->invokeMethod(plugin, "shareTracked",
+                                                  Q_ARG(QString, QStringLiteral("https://invalid.example")),
+                                                  Q_ARG(QString, QStringLiteral("test-id"))));
+        QCOMPARE(status.count(), 1);
+        QCOMPARE(status.first().at(3).toString(), QStringLiteral("failed"));
         QSignalSpy spy(plugin, SIGNAL(shareReceived(QString)));
-        QVERIFY(spy.wait(2000));
+        QVERIFY(plugin->metaObject()->invokeMethod(plugin, "shareTracked",
+                                                  Q_ARG(QString, QUrl::fromLocalFile(temp.fileName()).toString()),
+                                                  Q_ARG(QString, QStringLiteral("large-test"))));
+        QVERIFY(spy.count() || spy.wait(15000));
 
         QVariantList args = spy.takeFirst();
         QUrl sentFile(args.first().toUrl());
 
         QFile file(sentFile.toLocalFile());
-        QCOMPARE(file.size(), content.size());
+        QCOMPARE(file.size(), 64LL * block.size());
         QVERIFY(file.open(QIODevice::ReadOnly));
-        QCOMPARE(file.readAll(), content);
+        for (int i = 0; i < 64; ++i) {
+            QCOMPARE(file.read(block.size()), block);
+        }
+        QVERIFY(file.remove());
     }
 
     void testSslJobs()
@@ -126,7 +139,7 @@ private Q_SLOTS:
 
         const QByteArray resultContents = resultFile.readAll(), originContents = originFile.readAll();
         QCOMPARE(resultContents.size(), originContents.size());
-        QCOMPARE(resultFile.readAll(), originFile.readAll());
+        QCOMPARE(resultContents, originContents);
     }
 
 private:

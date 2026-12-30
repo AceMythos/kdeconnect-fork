@@ -22,9 +22,10 @@ static void reportUpload(const QString &device, UploadJob *job, quint64 sent, co
     if (id.isEmpty()) {
         return;
     }
+    const auto filename = packet.get<QString>(QStringLiteral("filename"));
     auto signal = QDBusMessage::createSignal(QStringLiteral("/modules/kdeconnect/devices/") + device + QStringLiteral("/share"),
                                              QStringLiteral("org.kde.kdeconnect.device.share"), QStringLiteral("uploadStatus"));
-    signal << id << sent << quint64(packet.payloadSize()) << state;
+    signal << id << sent << quint64(packet.payloadSize()) << state << filename;
     QDBusConnection::sessionBus().send(signal);
 }
 

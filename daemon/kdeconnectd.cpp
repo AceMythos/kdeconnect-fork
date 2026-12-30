@@ -21,6 +21,7 @@
 #include <KAboutData>
 #include <KDBusService>
 #include <KIO/Global>
+#include <KJobTrackerInterface>
 #include <KLocalizedString>
 #include <KNotification>
 #include <KWindowSystem>
@@ -33,6 +34,25 @@
 #include "core/openconfig.h"
 #include "kdeconnect-version.h"
 #include "kdeconnectd_debug.h"
+
+class SilentJobTracker : public KJobTrackerInterface
+{
+public:
+    explicit SilentJobTracker(QObject *parent = nullptr)
+        : KJobTrackerInterface(parent)
+    {
+    }
+
+    void registerJob(KJob *job) override
+    {
+        Q_UNUSED(job);
+    }
+
+    void unregisterJob(KJob *job) override
+    {
+        Q_UNUSED(job);
+    }
+};
 
 class DesktopDaemon : public Daemon
 {
@@ -59,7 +79,9 @@ public:
 
     KJobTrackerInterface *jobTracker() override
     {
-        return KIO::getJobTracker();
+        // cosmic-connect renders transfer progress itself; never spawn a KIO widget job window.
+        static SilentJobTracker tracker;
+        return &tracker;
     }
 
     Q_SCRIPTABLE void sendSimpleNotification(const QString &eventId, const QString &title, const QString &text, const QString &iconName) override

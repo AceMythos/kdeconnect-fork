@@ -62,7 +62,11 @@ bool PauseMusicPlugin::receivePacket(const NetworkPacket &np)
             // Search for interfaces currently playing
             const QStringList interfaces = QDBusConnection::sessionBus().interface()->registeredServiceNames().value();
             for (const QString &iface : interfaces) {
-                if (iface.startsWith(QLatin1String("org.mpris.MediaPlayer2"))) {
+                // Remote players run on this thread through separate bus connections.
+                // Reading them synchronously (also via playerctld) blocks call handling.
+                if (iface.startsWith(QLatin1String("org.mpris.MediaPlayer2."))
+                    && !iface.startsWith(QLatin1String("org.mpris.MediaPlayer2.kdeconnect."))
+                    && iface != QLatin1String("org.mpris.MediaPlayer2.playerctld")) {
                     OrgMprisMediaPlayer2PlayerInterface mprisInterface(iface, QStringLiteral("/org/mpris/MediaPlayer2"), QDBusConnection::sessionBus());
                     QString status = mprisInterface.playbackStatus();
                     if (status == QLatin1String("Playing")) {
